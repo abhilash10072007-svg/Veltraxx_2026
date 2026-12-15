@@ -1,0 +1,50 @@
+{
+    "filename": "50d38ce6-087f-4ea0-aa3f-7d38d8e13d58.pdf",
+    "total_pages": 7,
+    "render_scale": 2.0,
+    "page_renders": [
+        {
+            "page_number": 1,
+            "path": "data/visuals/50d38ce6-087f-4ea0-aa3f-7d38d8e13d58/pages/page_001.png",
+            "width": 1224,
+            "height": 1584
+        },
+        {
+            "page_number": 2,
+            "path": "data/visuals/50d38ce6-087f-4ea0-aa3f-7d38d8e13d58/pages/page_002.png",
+            "width": 1224,
+            "height": 1584
+        },
+        {
+            "page_number": 3,
+            "path": "data/visuals/50d38ce6-087f-4ea0-aa3f-7d38d8e13d58/pages/page_003.png",
+            "width": 1224,
+            "height": 1584
+        },
+        {
+            "page_number": 4,
+            "path": "data/visuals/50d38ce6-087f-4ea0-aa3f-7d38d8e13d58/pages/page_004.png",
+            "width": 1224,
+            "height": 1584
+        },
+        {
+            "page_number": 5,
+            "path": "data/visuals/50d38ce6-087f-4ea0-aa3f-7d38d8e13d58/pages/page_005.png",
+            "width": 1224,
+            "height": 1584
+        },
+        {
+            "page_number": 6,
+            "path": "data/visuals/50d38ce6-087f-4ea0-aa3f-7d38d8e13d58/pages/page_006.png",
+            "width": 1224,
+            "height": 1584
+        },
+        {
+            "page_number": 7,
+            "path": "data/visuals/50d38ce6-087f-4ea0-aa3f-7d38d8e13d58/pages/page_007.png",
+            "width": 1224,
+            "height": 1584
+        }
+    ],
+    "embedded_images": []
+}

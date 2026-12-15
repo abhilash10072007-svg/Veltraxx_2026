@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "documents": {
+    "50d38ce6-087f-4ea0-aa3f-7d38d8e13d58": {
+      "document_id": "50d38ce6-087f-4ea0-aa3f-7d38d8e13d58",
+      "original_filename": "LM324.PDF",
+      "stored_filename": "50d38ce6-087f-4ea0-aa3f-7d38d8e13d58.pdf",
+      "sha256": "027109a880d3b8e0cb6d7dfedcdbbd2e28c284c27f7f0b5d1c55b298d464747a",
+      "pdf_path": "data/uploads/50d38ce6-087f-4ea0-aa3f-7d38d8e13d58.pdf",
+      "processed_path": "data/processed/50d38ce6-087f-4ea0-aa3f-7d38d8e13d58.json",
+      "chunks_path": "data/processed/chunks/50d38ce6-087f-4ea0-aa3f-7d38d8e13d58_chunks.json",
+      "visual_manifest_path": "data/visuals/50d38ce6-087f-4ea0-aa3f-7d38d8e13d58/manifest.json",
+      "vector_store_path": "data/processed/vector_store/50d38ce6-087f-4ea0-aa3f-7d38d8e13d58",
+      "total_pages": 7,
+      "chunk_count": 120,
+      "status": "ready",
+      "error": null,
+      "created_at": "2026-12-15T16:13:11.100132+00:00",
+      "updated_at": "2026-12-15T17:53:00.558221+00:00"
+    }
+  }
+}

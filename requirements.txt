@@ -31,3 +31,10 @@ python-dotenv
 # 7. Testing
 pytest
 httpx
+
+
+# 8. OCR and image processing
+pytesseract
+Pillow
+
+opencv-python
