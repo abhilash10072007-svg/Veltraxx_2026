@@ -1,0 +1,33 @@
+
+# ==========================================
+# VELTRAXX 2.0 - OFFLINE EDGE LLM + RAG
+# Backend: FastAPI
+# ==========================================
+
+# 1. Backend API
+fastapi
+uvicorn[standard]
+python-multipart
+
+# 2. Local LLM integration
+ollama
+
+# 3. PDF extraction and table processing
+PyMuPDF
+pdfplumber
+
+# 4. Vector search and numerical processing
+faiss-cpu
+numpy
+pandas
+
+# 5. Hybrid retrieval
+rank-bm25
+
+# 6. Data validation and configuration
+pydantic
+python-dotenv
+
+# 7. Testing
+pytest
+httpx
