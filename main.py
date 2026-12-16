@@ -22,8 +22,7 @@ from ingestion.chunker import (
 
 from ingestion.vector_store import build_vector_store
 
-from ingestion.answer_generator import generate_answer
-
+from ingestion.query_router import route_query
 from ingestion.document_registry import (
     register_document,
     find_document_by_hash,
@@ -131,7 +130,7 @@ def query_datasheet(request: QueryRequest):
 
     try:
 
-        result = generate_answer(question)
+        result = route_query(question)
 
         return {
             "status": "success",

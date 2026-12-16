@@ -6,7 +6,187 @@ from pathlib import Path
 
 
 # ============================================================
-# 1. TABLE RECORD CHUNKING
+# 1. GENERIC SECTION DETECTION
+# ============================================================
+
+def normalize_heading(text: str) -> str:
+
+    text = re.sub(r"\s+", " ", text)
+
+    return text.strip(" :-\t").upper()
+
+
+
+def detect_page_sections(page: dict) -> list[str]:
+    """
+    Detect section headings, including numbered headings
+    with optional device-family scope.
+    """
+
+    text = page.get("text", "")
+
+    known_terms = [
+        "DESCRIPTION",
+        "FEATURES",
+        "APPLICATIONS",
+        "PIN CONFIGURATION",
+        "PIN ASSIGNMENT",
+        "PINOUT",
+        "PIN DESCRIPTION",
+        "FUNCTIONAL DESCRIPTION",
+        "BLOCK DIAGRAM",
+        "FUNCTIONAL BLOCK DIAGRAM",
+        "ORDERING INFORMATION",
+        "ABSOLUTE MAXIMUM RATINGS",
+        "ESD RATINGS",
+        "RECOMMENDED OPERATING CONDITIONS",
+        "OPERATING CONDITIONS",
+        "ELECTRICAL CHARACTERISTICS",
+        "DC ELECTRICAL CHARACTERISTICS",
+        "AC ELECTRICAL CHARACTERISTICS",
+        "THERMAL CHARACTERISTICS",
+        "PACKAGE INFORMATION",
+        "PACKAGE DIMENSIONS",
+        "TYPICAL PERFORMANCE CHARACTERISTICS",
+        "APPLICATION CIRCUITS",
+        "EQUIVALENT CIRCUIT",
+        "TIMING DIAGRAM",
+        "REGISTER MAP",
+        "REGISTER DESCRIPTION",
+        "REVISION HISTORY"
+    ]
+
+    detected = []
+
+    for raw_line in text.splitlines():
+
+        line = normalize_heading(raw_line)
+
+        # Remove section numbering, e.g. 5.7 or 3.2.1.
+        line = re.sub(
+            r"^\d+(?:\.\d+)*\s*",
+            "",
+            line
+        )
+
+        for term in known_terms:
+
+            if re.match(
+                rf"^{re.escape(term)}(?:\b|:)",
+                line
+            ):
+                if line not in detected:
+                    detected.append(line)
+                break
+
+    return detected
+
+
+
+def get_primary_section(page: dict) -> str:
+
+    sections = detect_page_sections(page)
+
+    if sections:
+        return sections[0]
+
+    return "UNCLASSIFIED"
+
+
+# ============================================================
+# 2. TABLE-LEVEL SECTION DETECTION
+# ============================================================
+
+def get_table_section(table: dict, page: dict) -> str:
+    """
+    Identify the nearest recognized section heading above
+    a table using the vertical coordinates of non-table words.
+
+    This allows multiple tables on the same page to belong
+    to different sections.
+    """
+
+    table_bbox = table.get("bbox")
+
+    if not table_bbox or len(table_bbox) < 2:
+        return "UNCLASSIFIED"
+
+    table_top = float(table_bbox[1])
+
+    words = page.get("non_table_words", [])
+
+    positioned_words = []
+
+    for word in words:
+
+        bbox = word.get("bbox")
+
+        if not bbox or len(bbox) < 2:
+            continue
+
+        y = float(bbox[1])
+
+        word_text = str(
+            word.get("text", "")
+        ).strip()
+
+        if word_text and y < table_top:
+
+            positioned_words.append(
+                (y, word_text)
+            )
+
+    positioned_words.sort(
+        key=lambda item: item[0]
+    )
+
+    # Reconstruct lines using vertical word positions.
+    lines = []
+
+    for y, word_text in positioned_words:
+
+        if (
+            not lines
+            or abs(y - lines[-1]["y"]) > 2.5
+        ):
+
+            lines.append({
+                "y": y,
+                "words": [word_text]
+            })
+
+        else:
+
+            lines[-1]["words"].append(word_text)
+
+    current_section = "UNCLASSIFIED"
+
+    for line in lines:
+
+        heading = " ".join(
+            line["words"]
+        ).strip()
+
+        # Remove section numbering, e.g. "5.1 ".
+        heading = re.sub(
+            r"^\d+(?:\.\d+)*\s+",
+            "",
+            heading
+        )
+
+        detected = detect_page_sections({
+            "text": heading
+        })
+
+        if detected:
+
+            current_section = detected[0]
+
+    return current_section
+
+
+# ============================================================
+# 3. TABLE RECORD CHUNKING
 # ============================================================
 
 def chunk_table_records(
@@ -15,19 +195,30 @@ def chunk_table_records(
 ) -> list[dict]:
 
     chunks = []
+
     page_number = page["page_number"]
 
     for table in page["tables"]:
 
         table_index = table["table_index"]
+
         headers = table["headers"]
+
+        # Determine the section for this individual table.
+        table_section = get_table_section(
+            table,
+            page
+        )
 
         records = table.get(
             "expanded_records",
             table["records"]
         )
 
-        for record_index, record in enumerate(records, start=1):
+        for record_index, record in enumerate(
+            records,
+            start=1
+        ):
 
             values = record["values"]
 
@@ -58,21 +249,30 @@ def chunk_table_records(
                 f"Document: {document_name}",
                 f"Page: {page_number}",
                 f"Table: {table_index}",
+                f"Section: {table_section}",
                 "Chunk type: table_record",
                 ""
             ]
 
             for header in display_headers:
 
-                value = values.get(header, "")
+                value = values.get(
+                    header,
+                    ""
+                )
 
-                if value is not None and str(value).strip():
+                if (
+                    value is not None
+                    and str(value).strip()
+                ):
 
                     content_lines.append(
                         f"{header}: {value}"
                     )
 
-            content = "\n".join(content_lines)
+            content = "\n".join(
+                content_lines
+            )
 
             chunk_id = (
                 f"{Path(document_name).stem}"
@@ -89,7 +289,7 @@ def chunk_table_records(
 
                 "page_number": page_number,
 
-                "section": None,
+                "section": table_section,
 
                 "chunk_type": "table_record",
 
@@ -101,13 +301,22 @@ def chunk_table_records(
 
                     "record_index": record_index,
 
-                    "source_row": record.get("source_row"),
+                    "source_row": record.get(
+                        "source_row"
+                    ),
 
                     "headers": display_headers,
 
                     "values": values,
 
-                    "expanded": record.get("expanded", False),
+                    "expanded": record.get(
+                        "expanded",
+                        False
+                    ),
+
+                    "bbox": table.get("bbox"),
+
+                    "table_section": table_section,
 
                     "source_excerpt": content
                 }
@@ -117,7 +326,7 @@ def chunk_table_records(
 
 
 # ============================================================
-# 2. PINOUT CANDIDATE CHUNKING
+# 4. PINOUT CANDIDATE CHUNKING
 # ============================================================
 
 def chunk_pinout_candidates(
@@ -134,11 +343,19 @@ def chunk_pinout_candidates(
 
     chunks = []
 
-    pinouts = document.get("pinouts", [])
+    pinouts = document.get(
+        "pinouts",
+        []
+    )
 
-    for diagram_index, diagram in enumerate(pinouts, start=1):
+    for diagram_index, diagram in enumerate(
+        pinouts,
+        start=1
+    ):
 
-        page_number = diagram.get("page_number")
+        page_number = diagram.get(
+            "page_number"
+        )
 
         status = diagram.get(
             "status",
@@ -147,7 +364,9 @@ def chunk_pinout_candidates(
 
         for record in diagram.get("records", []):
 
-            pin_number = record.get("pin_number")
+            pin_number = record.get(
+                "pin_number"
+            )
 
             label = str(
                 record.get("label", "")
@@ -206,7 +425,10 @@ def chunk_pinout_candidates(
 
                     "bbox": bbox,
 
-                    "problems": diagram.get("problems", [])
+                    "problems": diagram.get(
+                        "problems",
+                        []
+                    )
                 }
             })
 
@@ -214,7 +436,7 @@ def chunk_pinout_candidates(
 
 
 # ============================================================
-# 3. PAGE TEXT CHUNKING
+# 5. PAGE TEXT CHUNKING
 # ============================================================
 
 def chunk_page_text(
@@ -222,7 +444,10 @@ def chunk_page_text(
     page: dict
 ) -> list[dict]:
 
-    text = page.get("non_table_text", "").strip()
+    text = page.get(
+        "non_table_text",
+        ""
+    ).strip()
 
     if not text:
         return []
@@ -260,14 +485,15 @@ def chunk_page_text(
             "word_count": len(text.split()),
 
             "source_words": page.get(
-                "non_table_words", []
+                "non_table_words",
+                []
             )
         }
     }]
 
 
 # ============================================================
-# 4. VISUAL REFERENCE CHUNKING
+# 6. VISUAL REFERENCE CHUNKING
 # ============================================================
 
 def chunk_visual_references(
@@ -275,7 +501,9 @@ def chunk_visual_references(
     manifest_path: str
 ) -> list[dict]:
 
-    manifest_file = Path(manifest_path)
+    manifest_file = Path(
+        manifest_path
+    )
 
     if not manifest_file.exists():
 
@@ -292,9 +520,13 @@ def chunk_visual_references(
 
     chunks = []
 
-    for page in manifest.get("page_renders", []):
+    for page in manifest.get(
+        "page_renders",
+        []
+    ):
 
         page_number = page["page_number"]
+
         image_path = page["path"]
 
         content = (
@@ -339,103 +571,7 @@ def chunk_visual_references(
 
 
 # ============================================================
-# 5. GENERIC SECTION DETECTION
-# ============================================================
-
-def normalize_heading(text: str) -> str:
-
-    text = re.sub(r"\s+", " ", text)
-
-    return text.strip(" :-\t").upper()
-
-
-def detect_page_sections(page: dict) -> list[str]:
-    """
-    Detect section headings from extracted PDF text.
-    """
-
-    text = page.get("text", "")
-
-    lines = [
-        normalize_heading(line)
-        for line in text.splitlines()
-        if line.strip()
-    ]
-
-    known_terms = [
-        "DESCRIPTION",
-        "FEATURES",
-        "APPLICATIONS",
-        "PIN CONFIGURATION",
-        "PIN ASSIGNMENT",
-        "PINOUT",
-        "PIN DESCRIPTION",
-        "FUNCTIONAL DESCRIPTION",
-        "BLOCK DIAGRAM",
-        "FUNCTIONAL BLOCK DIAGRAM",
-        "ORDERING INFORMATION",
-        "ABSOLUTE MAXIMUM RATINGS",
-        "RECOMMENDED OPERATING CONDITIONS",
-        "OPERATING CONDITIONS",
-        "ELECTRICAL CHARACTERISTICS",
-        "DC ELECTRICAL CHARACTERISTICS",
-        "AC ELECTRICAL CHARACTERISTICS",
-        "THERMAL CHARACTERISTICS",
-        "PACKAGE INFORMATION",
-        "PACKAGE DIMENSIONS",
-        "TYPICAL PERFORMANCE CHARACTERISTICS",
-        "APPLICATION CIRCUITS",
-        "EQUIVALENT CIRCUIT",
-        "TIMING DIAGRAM",
-        "REGISTER MAP",
-        "REGISTER DESCRIPTION",
-        "REVISION HISTORY"
-    ]
-
-    detected = []
-
-    for line in lines:
-
-        for term in known_terms:
-
-            if line == term or line.startswith(term + " "):
-
-                if line not in detected:
-                    detected.append(line)
-
-                break
-
-    # Preserve useful unknown headings.
-    for line in lines:
-
-        if (
-            len(line) <= 90
-            and len(line.split()) <= 10
-            and line.isupper()
-            and re.search(r"[A-Z]", line)
-            and line not in detected
-            and not re.fullmatch(r"[\d.\s]+", line)
-        ):
-
-            if line.endswith(":"):
-
-                detected.append(line.rstrip(":"))
-
-    return detected
-
-
-def get_primary_section(page: dict) -> str:
-
-    sections = detect_page_sections(page)
-
-    if sections:
-        return sections[0]
-
-    return "UNCLASSIFIED"
-
-
-# ============================================================
-# 6. UNIFIED DOCUMENT CHUNKING
+# 7. UNIFIED DOCUMENT CHUNKING
 # ============================================================
 
 def build_document_chunks(
@@ -467,7 +603,9 @@ def build_document_chunks(
 
     for page in document["pages"]:
 
-        section = page_sections[page["page_number"]]
+        section = page_sections[
+            page["page_number"]
+        ]
 
         table_chunks = chunk_table_records(
             document_key,
@@ -479,11 +617,16 @@ def build_document_chunks(
             page
         )
 
-        for chunk in table_chunks + text_chunks:
+        # IMPORTANT:
+        # Do not overwrite table-level section metadata.
+        # Only page-text chunks receive the page's primary section.
+
+        for chunk in text_chunks:
 
             chunk["section"] = section
 
         chunks.extend(table_chunks)
+
         chunks.extend(text_chunks)
 
     # --------------------------------------------------------
@@ -545,12 +688,16 @@ def build_document_chunks(
         "pinout_candidate"
     }
 
-    valid_pages = set(page_sections.keys())
+    valid_pages = set(
+        page_sections.keys()
+    )
 
     for chunk in chunks:
 
         if not chunk.get("chunk_id"):
-            raise ValueError("Chunk ID is missing.")
+            raise ValueError(
+                "Chunk ID is missing."
+            )
 
         if not chunk.get("content", "").strip():
 
@@ -594,10 +741,15 @@ def build_document_chunks(
                 "table_index",
                 "record_index",
                 "headers",
-                "values"
+                "values",
+                "table_section",
+                "bbox"
             ]
 
-            metadata = chunk.get("metadata", {})
+            metadata = chunk.get(
+                "metadata",
+                {}
+            )
 
             for field in required_fields:
 
@@ -630,7 +782,10 @@ def build_document_chunks(
 
     for chunk in pinout_chunks:
 
-        metadata = chunk.get("metadata", {})
+        metadata = chunk.get(
+            "metadata",
+            {}
+        )
 
         if metadata.get("verification") != "not_verified":
 
@@ -680,7 +835,7 @@ def build_document_chunks(
 
 
 # ============================================================
-# 7. SAVE CHUNKS
+# 8. SAVE CHUNKS
 # ============================================================
 
 def save_chunks(
@@ -722,7 +877,7 @@ def save_chunks(
 
 
 # ============================================================
-# 8. LOCAL TESTING
+# 9. LOCAL TESTING
 # ============================================================
 
 if __name__ == "__main__":
@@ -754,12 +909,27 @@ if __name__ == "__main__":
     print("\nCHUNKING COMPLETED")
     print("------------------------------")
 
-    print("Document:", chunk_dataset["document_name"])
+    print(
+        "Document:",
+        chunk_dataset["document_name"]
+    )
 
-    print("Total pages:", chunk_dataset["total_pages"])
+    print(
+        "Total pages:",
+        chunk_dataset["total_pages"]
+    )
 
-    print("Total chunks:", chunk_dataset["total_chunks"])
+    print(
+        "Total chunks:",
+        chunk_dataset["total_chunks"]
+    )
 
-    print("Chunk types:", chunk_dataset["chunk_type_counts"])
+    print(
+        "Chunk types:",
+        chunk_dataset["chunk_type_counts"]
+    )
 
-    print("Saved to:", output_path)
+    print(
+        "Saved to:",
+        output_path
+    )

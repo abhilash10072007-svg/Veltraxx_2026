@@ -1,7 +1,10 @@
 
-from ingestion.exact_lookup import exact_lookup, extract_part_number
+from ingestion.exact_lookup import exact_lookup
 from ingestion.hybrid_retriever import retrieve_hybrid
-from ingestion.answer_generator import generate_answer
+from ingestion.answer_generator import (
+    generate_answer,
+    detect_question_intent,
+)
 
 
 def is_exact_lookup_query(question):
@@ -16,14 +19,14 @@ def is_exact_lookup_query(question):
         "temperature range",
         "drawing number",
         "dwg",
-        "pin count"
+        "pin count",
     ]
 
     question_lower = question.lower()
 
-    return (
-        extract_part_number(question) is not None
-        and any(keyword in question_lower for keyword in keywords)
+    return any(
+        keyword in question_lower
+        for keyword in keywords
     )
 
 
@@ -33,7 +36,29 @@ def route_query(question):
     if not question:
         raise ValueError("Question cannot be empty.")
 
-    # PATH 1: Deterministic exact lookup
+    # PATH 1: Deterministic operating-temperature lookup.
+    # Must run before generic exact lookup.
+    intent = detect_question_intent(question)
+
+    if intent in {
+    "absolute_maximum_ratings",
+    "operating_temperature",
+    "power_dissipation",
+    "input_bias_current",
+    "input_offset_voltage",
+    }:
+        result = generate_answer(question)
+
+        return {
+            "route": "deterministic_table_lookup",
+            "question": question,
+            "intent": intent,
+            "answer": result["answer"],
+            "sources": result.get("sources", []),
+            "used_llm": False,
+        }
+
+    # PATH 2: Other deterministic exact lookups.
     if is_exact_lookup_query(question):
         result = exact_lookup(question)
 
@@ -41,10 +66,10 @@ def route_query(question):
             "route": "exact_lookup",
             "question": question,
             "answer": result,
-            "used_llm": False
+            "used_llm": False,
         }
 
-    # PATH 2: Hybrid retrieval + LLM reasoning
+    # PATH 3: Hybrid retrieval + LLM reasoning.
     retrieved = retrieve_hybrid(question, top_k=8)
 
     if not retrieved:
@@ -53,18 +78,20 @@ def route_query(question):
             "question": question,
             "answer": "NOT FOUND IN PROVIDED DATASHEET",
             "sources": [],
-            "used_llm": False
+            "used_llm": False,
         }
 
-    # PATH 3: LLM reasoning using retrieved evidence
-    result = generate_answer(question, retrieved_chunks=retrieved)
+    result = generate_answer(
+        question,
+        retrieved_chunks=retrieved,
+    )
 
     return {
         "route": "llm_reasoning",
         "question": question,
         "answer": result["answer"],
         "sources": result["sources"],
-        "used_llm": True
+        "used_llm": True,
     }
 
 
@@ -79,7 +106,6 @@ if __name__ == "__main__":
         ).strip()
 
         if question.lower() == "exit":
-            print("Exiting Veltraxx.")
             break
 
         try:

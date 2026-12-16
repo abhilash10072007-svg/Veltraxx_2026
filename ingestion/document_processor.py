@@ -9,6 +9,7 @@ from ingestion.table_normalizer import (
     expand_aligned_values
 )
 from ingestion.pinout_extractor import extract_pinouts
+from ingestion.geometry_table_reconstructor import reconstruct_electrical_table
 
 
 # ============================================================
@@ -155,35 +156,55 @@ def process_document(pdf_path):
             raw_rows = table["rows"]
 
             # ------------------------------------------------
-            # Normalize electrical characteristics tables
+            # Try geometry reconstruction for electrical tables
             # ------------------------------------------------
 
-            if is_electrical_characteristics_table(raw_rows):
+            geometry_result = reconstruct_electrical_table(table)
 
-                normalized = normalize_table(
-                    raw_rows,
-                    header_rows="auto",
-                    carry_forward_columns=(0, 1),
-                    continuation_trigger_column=2
-                )
+            if geometry_result["success"]:
+
+                normalized = {
+                    "headers": geometry_result["headers"],
+                    "records": geometry_result["records"],
+                    "raw_rows": raw_rows,
+                    "header_detection": {
+                        "method": "pdf_geometry",
+                        "success": True
+                    }
+                }
+
+                # Geometry reconstruction already creates individual
+                # rating records. Do not expand them a second time.
+                expanded_records = normalized["records"]
 
             else:
 
-                normalized = normalize_table(
-                    raw_rows,
-                    header_rows="auto",
-                    carry_forward_columns=(),
-                    continuation_trigger_column=0
+                # ------------------------------------------------
+                # Existing normalization fallback
+                # ------------------------------------------------
+
+                if is_electrical_characteristics_table(raw_rows):
+
+                    normalized = normalize_table(
+                        raw_rows,
+                        header_rows="auto",
+                        carry_forward_columns=(0, 1),
+                        continuation_trigger_column=2
+                    )
+
+                else:
+
+                    normalized = normalize_table(
+                        raw_rows,
+                        header_rows="auto",
+                        carry_forward_columns=(),
+                        continuation_trigger_column=0
+                    )
+
+                expanded_records = expand_table_records(
+                    normalized["records"],
+                    normalized["headers"]
                 )
-
-            # ------------------------------------------------
-            # Expand supported multiline records
-            # ------------------------------------------------
-
-            expanded_records = expand_table_records(
-                normalized["records"],
-                normalized["headers"]
-            )
 
             processed_tables.append({
 

@@ -19,7 +19,6 @@ def extract_non_table_words(page, table_bboxes: list) -> list[dict]:
     for word in words:
         x0, y0, x1, y1, text = word[:5]
 
-        # Identify duplicate words using coordinates and text.
         key = (
             round(x0, 2),
             round(y0, 2),
@@ -33,11 +32,9 @@ def extract_non_table_words(page, table_bboxes: list) -> list[dict]:
 
         seen.add(key)
 
-        # Calculate the center of the word.
         center_x = (x0 + x1) / 2
         center_y = (y0 + y1) / 2
 
-        # Exclude words whose centers lie inside a table.
         inside_table = any(
             bbox[0] <= center_x <= bbox[2]
             and bbox[1] <= center_y <= bbox[3]
@@ -91,6 +88,12 @@ def extract_pdf(pdf_path: str) -> dict:
     """
     Extract page-wise text, tables, and non-table text
     from an arbitrary PDF.
+
+    Table extraction preserves:
+    - Original extracted rows
+    - Table bounding box
+    - Individual cell geometry
+    - Original word text and coordinates
     """
 
     path = Path(pdf_path)
@@ -120,7 +123,7 @@ def extract_pdf(pdf_path: str) -> dict:
                 # 1. Extract original page text.
                 page_text = page.get_text("text", sort=True)
 
-                # 2. Extract tables and retain their coordinates.
+                # 2. Extract tables and retain their geometry.
                 extracted_tables = []
                 table_bboxes = []
 
@@ -139,10 +142,36 @@ def extract_pdf(pdf_path: str) -> dict:
                         if not rows:
                             continue
 
+                        # Preserve individual cell rectangles.
+                        cell_geometry = [
+                            list(cell) if cell else None
+                            for cell in table.cells
+                        ]
+
+                        # Preserve words and their PDF coordinates.
+                        table_words = []
+
+                        for word in page.get_text("words"):
+                            x0, y0, x1, y1, text = word[:5]
+
+                            center_x = (x0 + x1) / 2
+                            center_y = (y0 + y1) / 2
+
+                            if (
+                                bbox[0] <= center_x <= bbox[2]
+                                and bbox[1] <= center_y <= bbox[3]
+                            ):
+                                table_words.append({
+                                    "text": text,
+                                    "bbox": [x0, y0, x1, y1]
+                                })
+
                         extracted_tables.append({
                             "table_index": table_index,
                             "bbox": bbox,
-                            "rows": rows
+                            "rows": rows,
+                            "cell_geometry": cell_geometry,
+                            "words": table_words
                         })
 
                 except Exception as table_error:
@@ -151,7 +180,7 @@ def extract_pdf(pdf_path: str) -> dict:
                         f"{page_number}: {table_error}"
                     )
 
-                # 3. Extract words outside table regions.
+                # 3. Extract words outside detected table regions.
                 non_table_words = extract_non_table_words(
                     page,
                     table_bboxes

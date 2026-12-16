@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+*.so
+
+# Virtual environments
+venv/
+.venv/
+env/
+
+# Environment variables
+.env
+.env.*
+
+# macOS
+.DS_Store
+
+# Generated datasheet data
+data/uploads/
+data/processed/
+data/visuals/
+data/registry/
+data/**/*.pdf
+
+# Logs
+*.log

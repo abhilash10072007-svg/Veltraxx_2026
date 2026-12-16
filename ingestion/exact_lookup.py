@@ -69,12 +69,21 @@ def load_registered_documents():
 
 def extract_family_identifiers(document):
     """
-    Extract slash-separated device-family identifiers.
+    Extract device-family identifiers from the first two pages.
 
-    Example:
-        LM124/224/324/324A
-        becomes:
-        LM124, LM224, LM324, LM324A
+    Supports:
+
+    1. Slash-separated identifiers:
+       LM124/224/324/324A
+
+       Returns:
+       LM124, LM224, LM324, LM324A
+
+    2. Comma-separated identifiers:
+       NA555, NE555, SA555, SE555
+
+       Returns:
+       NA555, NE555, SA555, SE555
     """
 
     pages = document.get("pages", [])
@@ -89,13 +98,25 @@ def extract_family_identifiers(document):
 
     identifiers = []
 
-    pattern = r"\b[A-Z][A-Z0-9]*(?:\s*/\s*[A-Z0-9]+)+"
+    # --------------------------------------------------------
+    # 1. Slash-separated family identifiers
+    # --------------------------------------------------------
 
-    sequences = re.findall(pattern, text)
+    slash_pattern = (
+        r"\b[A-Z][A-Z0-9]*(?:\s*/\s*[A-Z0-9]+)+"
+    )
 
-    for sequence in sequences:
+    slash_sequences = re.findall(
+        slash_pattern,
+        text
+    )
 
-        tokens = re.split(r"\s*/\s*", sequence)
+    for sequence in slash_sequences:
+
+        tokens = re.split(
+            r"\s*/\s*",
+            sequence
+        )
 
         current_prefix = ""
 
@@ -112,10 +133,12 @@ def extract_family_identifiers(document):
             )
 
             if explicit:
+
                 current_prefix = explicit.group(1)
                 identifier = token
 
             elif token[0].isdigit() and current_prefix:
+
                 identifier = current_prefix + token
 
             else:
@@ -123,6 +146,37 @@ def extract_family_identifiers(document):
 
             if identifier not in identifiers:
                 identifiers.append(identifier)
+
+    # --------------------------------------------------------
+    # 2. Comma-separated family identifiers
+    # --------------------------------------------------------
+
+    comma_pattern = (
+        r"\b[A-Z][A-Z0-9]*\d[A-Z0-9]*"
+        r"(?:\s*,\s*[A-Z][A-Z0-9]*\d[A-Z0-9]*)+\b"
+    )
+
+    comma_sequences = re.findall(
+        comma_pattern,
+        text
+    )
+
+    for sequence in comma_sequences:
+
+        tokens = [
+            token.strip().upper()
+            for token in sequence.split(",")
+        ]
+
+        for identifier in tokens:
+
+            if re.fullmatch(
+                r"[A-Z][A-Z0-9]*\d[A-Z0-9]*",
+                identifier
+            ):
+
+                if identifier not in identifiers:
+                    identifiers.append(identifier)
 
     return identifiers
 
@@ -179,7 +233,10 @@ def identify_order_code_device(
     if not matching_identifiers:
         return None
 
-    return max(matching_identifiers, key=len)
+    return max(
+        matching_identifiers,
+        key=len
+    )
 
 
 def matches_exact_part(
@@ -206,14 +263,17 @@ def package_matches(description, question):
     question = normalize_text(question)
 
     if re.search(r"\bplastic\b", question):
+
         if "plastic" not in description:
             return False
 
     if re.search(r"\bceramic\b", question):
+
         if "ceramic" not in description:
             return False
 
     if re.search(r"\bdip\b", question):
+
         if not any(term in description for term in [
             "dip",
             "dual in-line",
@@ -225,6 +285,7 @@ def package_matches(description, question):
         re.search(r"\bso\b", question)
         or "small outline" in question
     ):
+
         if "small outline" not in description:
             return False
 
@@ -237,7 +298,9 @@ def package_matches(description, question):
 
 def lookup_in_document(question, document):
 
-    family_identifiers = extract_family_identifiers(document)
+    family_identifiers = extract_family_identifiers(
+        document
+    )
 
     if not family_identifiers:
         return None
@@ -310,10 +373,13 @@ def exact_lookup(question, data_path=None):
     question = question.strip()
 
     if not question:
-        raise ValueError("Question cannot be empty.")
+        raise ValueError(
+            "Question cannot be empty."
+        )
 
     # Optional explicit path preserves compatibility with
     # existing tests and direct file-based lookups.
+
     if data_path is not None:
 
         path = Path(data_path)
@@ -330,6 +396,7 @@ def exact_lookup(question, data_path=None):
         documents = load_registered_documents()
 
     if not documents:
+
         return {
             "status": "not_found",
             "message": "NOT FOUND IN PROVIDED DATASHEET",
@@ -342,7 +409,10 @@ def exact_lookup(question, data_path=None):
 
     for document in documents:
 
-        result = lookup_in_document(question, document)
+        result = lookup_in_document(
+            question,
+            document
+        )
 
         if result is None:
             continue
@@ -350,12 +420,16 @@ def exact_lookup(question, data_path=None):
         identified_part = result["part_number"]
 
         for identifier in result["family_identifiers"]:
+
             if identifier not in all_family_identifiers:
                 all_family_identifiers.append(identifier)
 
-        all_matches.extend(result["records"])
+        all_matches.extend(
+            result["records"]
+        )
 
     if not all_matches:
+
         return {
             "status": "not_found",
             "message": "NOT FOUND IN PROVIDED DATASHEET",
@@ -385,10 +459,12 @@ if __name__ == "__main__":
         ).strip()
 
         if question.lower() == "exit":
+
             print("Exiting exact lookup.")
             break
 
         try:
+
             result = exact_lookup(question)
 
             print(json.dumps(
@@ -398,4 +474,5 @@ if __name__ == "__main__":
             ))
 
         except Exception as error:
+
             print("ERROR:", error)

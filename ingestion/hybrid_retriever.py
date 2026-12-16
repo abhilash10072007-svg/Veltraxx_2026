@@ -382,11 +382,6 @@ SPECIFICATION_PATTERNS = {
 
 
 def normalize_specification_text(text):
-    """
-    Normalize technical specification text
-    before matching specification concepts.
-    """
-
     normalized = str(text).lower()
 
     normalized = re.sub(
@@ -399,17 +394,9 @@ def normalize_specification_text(text):
 
 
 def detect_specification_concept(query):
-    """
-    Identify a specific technical specification requested
-    by the question.
-
-    Returns None when no known concept is identified.
-    """
-
     normalized = normalize_specification_text(query)
 
     for concept, patterns in SPECIFICATION_PATTERNS.items():
-
         if any(
             re.search(pattern, normalized)
             for pattern in patterns
@@ -420,13 +407,6 @@ def detect_specification_concept(query):
 
 
 def chunk_matches_specification(chunk, concept):
-    """
-    Check whether a chunk contains evidence for the
-    requested technical specification.
-
-    Recognizes alternative datasheet terminology.
-    """
-
     patterns = SPECIFICATION_PATTERNS.get(concept)
 
     if not patterns:
@@ -443,13 +423,6 @@ def chunk_matches_specification(chunk, concept):
 
 
 def filter_by_specification_concept(results, query):
-    """
-    Filter retrieved chunks when the query requests
-    a recognized technical specification.
-
-    If no matching evidence exists, return an empty list.
-    """
-
     concept = detect_specification_concept(query)
 
     if concept is None:
@@ -458,7 +431,6 @@ def filter_by_specification_concept(results, query):
     filtered = []
 
     for result in results:
-
         chunk = result.get("chunk", result)
 
         if chunk_matches_specification(
@@ -486,6 +458,84 @@ def get_exact_part_match(query, store):
     )
 
 
+# ============================================================
+# DEVICE VARIANT MATCHING
+# ============================================================
+
+def chunk_matches_requested_variant(chunk, part_number):
+    """
+    Determine whether a chunk belongs to the requested device.
+
+    Handles:
+        TL08xH -> TL081H, TL082H, etc.
+        TL08xC -> TL081C, TL082C, etc.
+        TL081M -> TL081M only.
+
+    A package-only row inherits its table section's device scope.
+    """
+
+    if not part_number:
+        return True
+
+    metadata = chunk.get("metadata", {})
+    values = metadata.get("values", {})
+
+    requested = re.sub(
+        r"[^A-Z0-9]",
+        "",
+        str(part_number).upper(),
+    )
+
+    row_variant = str(
+        values.get("DEVICE VARIANT", "")
+        or metadata.get("variant", "")
+    ).upper()
+
+    section = str(
+        metadata.get("table_section", "")
+        or metadata.get("section", "")
+    ).upper()
+
+    device_pattern = r"\b[A-Z]{1,10}\d[A-Z0-9]*\b"
+
+    row_devices = re.findall(
+        device_pattern,
+        row_variant,
+    )
+
+    if row_devices:
+        scope = row_variant
+    else:
+        scope = section.split(":", 1)[-1]
+
+    scope_devices = re.findall(
+        device_pattern,
+        scope,
+    )
+
+    if not scope_devices:
+        return True
+
+    for device in scope_devices:
+        pattern = re.escape(device)
+
+        # x is a digit wildcard only in device-family notation.
+        pattern = re.sub(
+            r"(?<=\d)X(?=[A-Z])",
+            r"[0-9]",
+            pattern,
+        )
+
+        if re.fullmatch(pattern, requested):
+            return True
+
+    return False
+
+
+# ============================================================
+# EXACT PART MATCHING
+# ============================================================
+
 def chunk_matches_exact_part(
     chunk,
     part_number,
@@ -493,6 +543,12 @@ def chunk_matches_exact_part(
 ):
     metadata = chunk.get("metadata", {})
     values = metadata.get("values", {})
+
+    if not chunk_matches_requested_variant(
+        chunk,
+        part_number,
+    ):
+        return False
 
     possible_values = [
         chunk.get("content", ""),
@@ -556,12 +612,6 @@ def build_bm25_index(chunks):
 # ============================================================
 
 def retrieve_pinout_candidates(all_chunks):
-    """
-    Return only explicitly extracted pinout candidates.
-
-    These are candidate records, not verified pin mappings.
-    """
-
     results = []
 
     for chunk in all_chunks:
@@ -599,7 +649,11 @@ def expand_table_records(
     results,
     all_chunks,
     max_tables=3,
+    part_numbers_by_document=None,
 ):
+    if part_numbers_by_document is None:
+        part_numbers_by_document = {}
+
     selected_tables = {}
 
     for result in results:
@@ -640,7 +694,12 @@ def expand_table_records(
         table_index,
     ), parent in selected_tables.items():
 
+        part_number = part_numbers_by_document.get(
+            document_id
+        )
+
         for candidate in all_chunks:
+
             if candidate.get("document_id") != document_id:
                 continue
 
@@ -653,6 +712,12 @@ def expand_table_records(
                 continue
 
             if metadata.get("table_index") != table_index:
+                continue
+
+            if not chunk_matches_requested_variant(
+                candidate,
+                part_number,
+            ):
                 continue
 
             chunk_id = candidate.get("chunk_id")
@@ -714,11 +779,10 @@ def retrieve_hybrid(
     Hybrid retrieval using FAISS and BM25 with RRF.
 
     expand_tables=True:
-        Expand selected table groups. Use for structured lookups.
+        Expand selected table groups while respecting device variants.
 
     expand_tables=False:
-        Return only independently retrieved chunks.
-        Use for general RAG questions.
+        Return independently retrieved chunks.
     """
 
     query = str(query).strip()
@@ -728,11 +792,44 @@ def retrieve_hybrid(
 
     stores = load_all_vector_stores()
 
+    # --------------------------------------------------------
+    # STRICT DOCUMENT ISOLATION
+    # --------------------------------------------------------
+
+    matched_stores = []
+
+    for store in stores:
+        part_number = extract_part_number(
+            query,
+            store["family_identifiers"],
+        )
+
+        if part_number:
+            matched_stores.append(store)
+
+    if len(matched_stores) == 1:
+        stores = matched_stores
+
+    elif len(matched_stores) > 1:
+        print(
+            "AMBIGUOUS: Multiple datasheets match this part number."
+        )
+        return []
+
+    else:
+        if len(stores) > 1:
+            print(
+                "NO MATCHING DATASHEET: "
+                "Specify a supported IC part number."
+            )
+            return []
+
     all_results = []
     all_chunks = []
+    part_numbers_by_document = {}
 
     # --------------------------------------------------------
-    # Collect chunks from every registered document.
+    # COLLECT CHUNKS
     # --------------------------------------------------------
 
     for store in stores:
@@ -747,20 +844,20 @@ def retrieve_hybrid(
             all_chunks.append(chunk_copy)
 
     # --------------------------------------------------------
-    # Pinout questions use a separate retrieval path.
+    # PINOUT QUESTIONS
     # --------------------------------------------------------
 
     if is_pinout_query(query):
         return retrieve_pinout_candidates(all_chunks)
 
     # --------------------------------------------------------
-    # Generate query embedding.
+    # QUERY EMBEDDING
     # --------------------------------------------------------
 
     query_embedding = generate_query_embedding(query)
 
     # --------------------------------------------------------
-    # Retrieve from every registered document.
+    # RETRIEVE FROM EACH DOCUMENT
     # --------------------------------------------------------
 
     for store in stores:
@@ -780,8 +877,10 @@ def retrieve_hybrid(
             family_identifiers,
         )
 
+        part_numbers_by_document[document_id] = part_number
+
         # ----------------------------------------------------
-        # Dense retrieval
+        # DENSE RETRIEVAL
         # ----------------------------------------------------
 
         if query_embedding.shape[1] != index.d:
@@ -818,7 +917,7 @@ def retrieve_hybrid(
             }
 
         # ----------------------------------------------------
-        # BM25 retrieval
+        # BM25 RETRIEVAL
         # ----------------------------------------------------
 
         bm25, searchable_chunks = build_bm25_index(chunks)
@@ -857,7 +956,7 @@ def retrieve_hybrid(
                 bm25_scores_by_id[chunk_id] = score
 
         # ----------------------------------------------------
-        # Reciprocal Rank Fusion
+        # RECIPROCAL RANK FUSION
         # ----------------------------------------------------
 
         candidates = {}
@@ -917,13 +1016,20 @@ def retrieve_hybrid(
             )
 
         # ----------------------------------------------------
-        # Exact part and package relevance
+        # EXACT PART AND PACKAGE RELEVANCE
         # ----------------------------------------------------
 
         package_required = package_matches("", query)
 
         for candidate in candidates.values():
             chunk = candidate["chunk"]
+
+            # Reject chunks belonging to other variants.
+            if part_number and not chunk_matches_requested_variant(
+                chunk,
+                part_number,
+            ):
+                continue
 
             exact_match = False
 
@@ -973,7 +1079,10 @@ def retrieve_hybrid(
         reverse=True,
     )
 
-    # Filter by the requested technical specification.
+    # --------------------------------------------------------
+    # FILTER BY SPECIFICATION CONCEPT
+    # --------------------------------------------------------
+
     all_results = filter_by_specification_concept(
         all_results,
         query,
@@ -982,13 +1091,14 @@ def retrieve_hybrid(
     selected = all_results[:top_k]
 
     # --------------------------------------------------------
-    # Optional table expansion.
+    # OPTIONAL TABLE EXPANSION
     # --------------------------------------------------------
 
     if expand_tables:
         selected = expand_table_records(
             selected,
             all_chunks,
+            part_numbers_by_document=part_numbers_by_document,
         )
 
     selected.sort(
@@ -1008,7 +1118,7 @@ def retrieve_hybrid(
 
 if __name__ == "__main__":
     question = (
-        "What is the input bias current of LM324?"
+        "What is the input bias current of TL081?"
     )
 
     print("\nQUERY:", question)
@@ -1040,6 +1150,10 @@ if __name__ == "__main__":
         print("DOCUMENT:", result["document"])
         print("CHUNK ID:", chunk.get("chunk_id"))
         print("TYPE:", chunk.get("chunk_type"))
+        print("PAGE:", chunk.get("page_number"))
+        print("SECTION:", chunk.get("metadata", {}).get("table_section"))
+        print("VARIANT:", chunk.get("metadata", {}).get("variant"))
+        print("EXACT PART MATCH:", result.get("exact_part_match"))
         print("SCORE:", result.get("score"))
         print("CONTENT:")
         print(get_chunk_text(chunk))
